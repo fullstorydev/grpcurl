@@ -167,6 +167,11 @@ func normalizeNullValueMessage(raw json.RawMessage, md protoreflect.MessageDescr
 	if md == nil {
 		return raw, false
 	}
+	// These types represent arbitrary JSON, so keys like "nullValue" are user data.
+	switch md.FullName() {
+	case "google.protobuf.Value", "google.protobuf.Struct", "google.protobuf.ListValue":
+		return raw, false
+	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return raw, false

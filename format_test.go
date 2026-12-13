@@ -14,6 +14,8 @@ import (
 	"github.com/jhump/protoreflect/dynamic"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	jsonpbtest "github.com/fullstorydev/grpcurl/internal/testing/jsonpb_test_proto"
 )
 
 func TestRequestParser(t *testing.T) {
@@ -126,6 +128,32 @@ message TestMessage {
 	}
 	if got := msg.GetFieldByName("null_value"); got != int32(0) {
 		t.Fatalf("null_value = %#v, want NULL_VALUE", got)
+	}
+}
+
+func TestJSONRequestParserPreservesJSONNulls(t *testing.T) {
+	const input = `{
+		"val": {"nullValue": null},
+		"st": {"fields": {"item": {"null_value": null}}},
+		"lv": [{"nullValue": null}]
+	}`
+	var want, got jsonpbtest.KnownTypes
+	if err := jsonpb.UnmarshalString(input, &want); err != nil {
+		t.Fatal(err)
+	}
+	md, err := desc.LoadMessageDescriptorForMessage(&want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := dynamic.NewMessage(md)
+	if err := NewJSONRequestParser(strings.NewReader(input), nil).Next(msg); err != nil {
+		t.Fatal(err)
+	}
+	if err := msg.ConvertTo(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(&got, &want) {
+		t.Errorf("parsed message = %v, want %v", &got, &want)
 	}
 }
 
