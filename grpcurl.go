@@ -449,6 +449,8 @@ func makeTemplate(md *desc.MessageDescriptor, path []*desc.MessageDescriptor) pr
 				}},
 			},
 		}
+	case "google.protobuf.Null":
+		return structpb.NewNullValue()
 	}
 
 	dm := dynamic.NewMessage(md)

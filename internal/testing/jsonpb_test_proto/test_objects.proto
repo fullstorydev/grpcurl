@@ -8,7 +8,7 @@ import "google/protobuf/wrappers.proto";
 
 package jsonpb;
 
-option go_package=".;jsonpb";
+option go_package=".;jsonpb_test_proto";
 
 message KnownTypes {
   optional google.protobuf.Any an = 14;
@@ -17,6 +17,7 @@ message KnownTypes {
   optional google.protobuf.Timestamp ts = 2;
   optional google.protobuf.ListValue lv = 15;
   optional google.protobuf.Value val = 16;
+  optional google.protobuf.NullValue nul = 17;
 
   optional google.protobuf.DoubleValue dbl = 3;
   optional google.protobuf.FloatValue flt = 4;
