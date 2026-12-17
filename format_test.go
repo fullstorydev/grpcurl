@@ -10,7 +10,10 @@ import (
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
 	"github.com/jhump/protoreflect/desc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -179,6 +182,51 @@ func TestHandler(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestGetDescriptorTextEscapesComment(t *testing.T) {
+	file, err := desc.CreateFileDescriptor(&descriptorpb.FileDescriptorProto{
+		Name:        proto.String("example.proto"),
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Example")}},
+		SourceCodeInfo: &descriptorpb.SourceCodeInfo{
+			Location: []*descriptorpb.SourceCodeInfo_Location{{
+				Path:            []int32{4, 0},
+				Span:            []int32{0, 0, 1},
+				LeadingComments: proto.String(" Example\x00 comment.\n"),
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetDescriptorText(file.FindMessage("Example"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "// Example\\x00 comment.\n") || strings.ContainsRune(got, '\x00') {
+		t.Errorf("descriptor output did not escape comment: %q", got)
+	}
+}
+
+func TestPrintStatusEscapesMessage(t *testing.T) {
+	var buf bytes.Buffer
+	PrintStatus(&buf, status.New(codes.Internal, "bad\x00 message"), nil)
+	want := "ERROR:\n  Code: Internal\n  Message: bad\\x00 message\n"
+	if got := buf.String(); got != want {
+		t.Errorf("status output = %q; want %q", got, want)
+	}
+}
+
+func TestHandlerEscapesMetadata(t *testing.T) {
+	var buf bytes.Buffer
+	h := &DefaultEventHandler{Out: &buf, VerbosityLevel: 1}
+	h.OnReceiveHeaders(metadata.Pairs("message", "header\x00", "data-bin", "\x00"))
+	h.OnReceiveTrailers(nil, metadata.Pairs("message", "trailer\x7f"))
+	want := "\nResponse headers received:\ndata-bin: AA==\nmessage: header\\x00\n" +
+		"\nResponse trailers received:\nmessage: trailer\\x7f\n"
+	if got := buf.String(); got != want {
+		t.Errorf("metadata output = %q; want %q", got, want)
 	}
 }
 

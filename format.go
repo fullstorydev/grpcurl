@@ -18,6 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	"github.com/fullstorydev/grpcurl/internal/terminal"
 )
 
 // RequestParser processes input into messages.
@@ -500,7 +502,7 @@ func (h *DefaultEventHandler) OnReceiveResponse(resp proto.Message) {
 		fmt.Fprint(h.Out, "\nResponse contents:\n")
 	}
 	if respStr, err := h.Formatter(resp); err != nil {
-		fmt.Fprintf(h.Out, "Failed to format response message %d: %v\n", h.NumResponses, err)
+		fmt.Fprintf(h.Out, "Failed to format response message %d: %s\n", h.NumResponses, terminal.Escape(err.Error()))
 	} else {
 		fmt.Fprintln(h.Out, respStr)
 	}
@@ -524,7 +526,7 @@ func PrintStatus(w io.Writer, stat *status.Status, formatter Formatter) {
 		fmt.Fprintln(w, "OK")
 		return
 	}
-	fmt.Fprintf(w, "ERROR:\n  Code: %s\n  Message: %s\n", stat.Code().String(), stat.Message())
+	fmt.Fprintf(w, "ERROR:\n  Code: %s\n  Message: %s\n", stat.Code().String(), terminal.Escape(stat.Message()))
 
 	statpb := stat.Proto()
 	if len(statpb.Details) > 0 {
@@ -536,7 +538,7 @@ func PrintStatus(w io.Writer, stat *status.Status, formatter Formatter) {
 
 			output, err := formatter(det)
 			if err != nil {
-				fmt.Fprintf(w, "Error parsing detail message: %v\n", err)
+				fmt.Fprintf(w, "Error parsing detail message: %s\n", terminal.Escape(err.Error()))
 			} else {
 				lines := strings.Split(output, "\n")
 				for i, line := range lines {

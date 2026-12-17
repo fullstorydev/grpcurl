@@ -33,6 +33,7 @@ import (
 	_ "google.golang.org/grpc/xds"
 
 	"github.com/fullstorydev/grpcurl"
+	"github.com/fullstorydev/grpcurl/internal/terminal"
 )
 
 // To avoid confusion between program error codes and the gRPC response
@@ -567,7 +568,7 @@ func main() {
 	printFormattedStatus := func(w io.Writer, stat *status.Status, formatter grpcurl.Formatter) {
 		formattedStatus, err := formatter(stat.Proto())
 		if err != nil {
-			fmt.Fprintf(w, "ERROR: %v", err.Error())
+			fmt.Fprintf(w, "ERROR: %s", terminal.Escape(err.Error()))
 		}
 		fmt.Fprint(w, formattedStatus)
 	}
@@ -649,7 +650,7 @@ func main() {
 				fmt.Println("(No services)")
 			} else {
 				for _, svc := range svcs {
-					fmt.Printf("%s\n", svc)
+					fmt.Println(terminal.Escape(svc))
 				}
 			}
 			if err := writeProtoset(descSource, svcs...); err != nil {
@@ -667,7 +668,7 @@ func main() {
 				fmt.Println("(No methods)") // probably unlikely
 			} else {
 				for _, m := range methods {
-					fmt.Printf("%s\n", m)
+					fmt.Println(terminal.Escape(m))
 				}
 			}
 			if err := writeProtoset(descSource, symbol); err != nil {
@@ -757,7 +758,7 @@ func main() {
 			if err != nil {
 				fail(err, "Failed to describe symbol %q", s)
 			}
-			fmt.Printf("%s is %s:\n", fqn, elementType)
+			fmt.Printf("%s is %s:\n", terminal.Escape(fqn), elementType)
 			fmt.Println(txt)
 
 			if dsc, ok := dsc.(*desc.MessageDescriptor); ok && *msgTemplate {
@@ -919,8 +920,7 @@ func fail(err error, msg string, args ...interface{}) {
 		msg += ": %v"
 		args = append(args, err)
 	}
-	fmt.Fprintf(os.Stderr, msg, args...)
-	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, terminal.Escape(fmt.Sprintf(msg, args...)))
 	if err != nil {
 		exit(1)
 	} else {
