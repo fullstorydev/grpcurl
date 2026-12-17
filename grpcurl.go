@@ -39,6 +39,8 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/fullstorydev/grpcurl/internal/terminal"
 )
 
 // ListServices uses the given descriptor source to return a sorted list of fully-qualified
@@ -243,12 +245,12 @@ func MetadataToString(md metadata.MD) string {
 			} else {
 				b.WriteString("\n")
 			}
-			b.WriteString(k)
+			b.WriteString(terminal.Escape(k))
 			b.WriteString(": ")
 			if strings.HasSuffix(k, "-bin") {
 				v = base64.StdEncoding.EncodeToString([]byte(v))
 			}
-			b.WriteString(v)
+			b.WriteString(terminal.Escape(v))
 		}
 	}
 	return b.String()
@@ -274,7 +276,7 @@ func GetDescriptorText(dsc desc.Descriptor, _ DescriptorSource) (string, error) 
 	if txt[len(txt)-1] == '\n' {
 		txt = txt[:len(txt)-1]
 	}
-	return txt, nil
+	return terminal.Escape(txt), nil
 }
 
 // EnsureExtensions uses the given descriptor source to download extensions for
