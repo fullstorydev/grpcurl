@@ -45,8 +45,6 @@ const noVersion = "dev build <no version set>"
 var version = noVersion
 
 var (
-	exit = os.Exit
-
 	isUnixSocket func() bool // nil when run on non-unix platform
 
 	flags = flag.NewFlagSet(os.Args[0], flag.ExitOnError)
@@ -325,6 +323,37 @@ func main() {
 		os.Exit(0)
 	}
 
+	os.Exit(realMain())
+}
+
+// exitError is panicked by fail to abort run, so that deferred functions get
+// a chance to run before the process exits. realMain recovers it, prints the
+// message, and returns the exit code.
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e *exitError) Error() string {
+	return e.msg
+}
+
+func realMain() (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*exitError)
+			if !ok {
+				panic(r)
+			}
+			// Printed last, after all other deferred output (such as timing data).
+			fmt.Fprintln(os.Stderr, e.msg)
+			code = e.code
+		}
+	}()
+	return run()
+}
+
+func run() int {
 	// default behavior is to use tls
 	usetls := !*plaintext && !*usealts
 
@@ -633,11 +662,6 @@ func main() {
 		}
 	}
 	defer reset()
-	exit = func(code int) {
-		// since defers aren't run by os.Exit...
-		reset()
-		os.Exit(code)
-	}
 
 	if list {
 		if symbol == "" {
@@ -843,9 +867,10 @@ func main() {
 			} else {
 				grpcurl.PrintStatus(os.Stderr, h.Status, formatter)
 			}
-			exit(statusCodeOffset + int(h.Status.Code()))
+			return statusCodeOffset + int(h.Status.Code())
 		}
 	}
+	return 0
 }
 
 func dumpTiming(td *timingData, lvl int) {
@@ -919,15 +944,13 @@ func fail(err error, msg string, args ...interface{}) {
 		msg += ": %v"
 		args = append(args, err)
 	}
-	fmt.Fprintf(os.Stderr, msg, args...)
-	fmt.Fprintln(os.Stderr)
+	msg = fmt.Sprintf(msg, args...)
 	if err != nil {
-		exit(1)
-	} else {
-		// nil error means it was CLI usage issue
-		fmt.Fprintf(os.Stderr, "Try '%s -help' for more details.\n", os.Args[0])
-		exit(2)
+		panic(&exitError{code: 1, msg: msg})
 	}
+	// nil error means it was CLI usage issue
+	msg += fmt.Sprintf("\nTry '%s -help' for more details.", os.Args[0])
+	panic(&exitError{code: 2, msg: msg})
 }
 
 func writeProtoset(descSource grpcurl.DescriptorSource, symbols ...string) error {
