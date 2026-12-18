@@ -311,24 +311,7 @@ func (d *timingData) Done() {
 	}
 }
 
-func main() {
-	flags.Usage = usage
-	flags.Parse(os.Args[1:])
-	if *help {
-		usage()
-		os.Exit(0)
-	}
-	if *printVersion {
-		fmt.Fprintf(os.Stderr, "%s %s\n", filepath.Base(os.Args[0]), version)
-		os.Exit(0)
-	}
-
-	os.Exit(realMain())
-}
-
-// exitError is panicked by fail to abort run, so that deferred functions get
-// a chance to run before the process exits. realMain recovers it, prints the
-// message, and returns the exit code.
+// exitError is panicked to exit the run with an exit code and optional stderr message.
 type exitError struct {
 	code int
 	msg  string
@@ -338,19 +321,31 @@ func (e *exitError) Error() string {
 	return e.msg
 }
 
-func realMain() (code int) {
+func main() {
+	flags.Usage = usage
+	flags.Parse(os.Args[1:])
+	if *help {
+		usage()
+		return
+	}
+	if *printVersion {
+		fmt.Fprintf(os.Stderr, "%s %s\n", filepath.Base(os.Args[0]), version)
+		return
+	}
+
 	defer func() {
 		if r := recover(); r != nil {
 			e, ok := r.(*exitError)
 			if !ok {
 				panic(r)
 			}
-			// Printed last, after all other deferred output (such as timing data).
-			fmt.Fprintln(os.Stderr, e.msg)
-			code = e.code
+			if e.msg != "" {
+				fmt.Fprintln(os.Stderr, e.msg)
+			}
+			os.Exit(e.code)
 		}
 	}()
-	return run()
+	os.Exit(run())
 }
 
 func run() int {
