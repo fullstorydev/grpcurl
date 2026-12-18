@@ -636,6 +636,10 @@ func main() {
 	exit = func(code int) {
 		// since defers aren't run by os.Exit...
 		reset()
+		if rootTiming != nil {
+			rootTiming.Done()
+			dumpTiming(rootTiming, 0)
+		}
 		os.Exit(code)
 	}
 
