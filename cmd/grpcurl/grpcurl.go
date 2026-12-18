@@ -293,6 +293,7 @@ type timingData struct {
 	Value  time.Duration
 	Parent *timingData
 	Sub    []*timingData
+	done   bool
 }
 
 func (d *timingData) Child(title string) *timingData {
@@ -305,12 +306,16 @@ func (d *timingData) Child(title string) *timingData {
 }
 
 func (d *timingData) Done() {
-	if d == nil {
+	if d == nil || d.done {
 		return
 	}
-	if d.Value == 0 {
-		d.Value = time.Since(d.Start)
+	// A span still open when its parent finishes was cut short by an early
+	// exit, so it ends along with the parent.
+	for _, sd := range d.Sub {
+		sd.Done()
 	}
+	d.Value = time.Since(d.Start)
+	d.done = true
 }
 
 func main() {
