@@ -55,7 +55,7 @@ func TestFormatStatusDetails(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, formatter, err := RequestParserAndFormatter(FormatJSON, source, nil, FormatOptions{})
+			_, formatter, err := RequestParserAndFormatter(FormatJSON, source, bytes.NewReader(nil), FormatOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
