@@ -769,7 +769,7 @@ func main() {
 				// for messages, also show a template in JSON, to make it easier to
 				// create a request to invoke an RPC
 				tmpl := grpcurl.MakeTemplate(dsc)
-				options := grpcurl.FormatOptions{EmitJSONDefaultFields: true}
+				options := grpcurl.FormatOptions{EmitJSONDefaultFields: true, OrigName: *keepProtoNames}
 				_, formatter, err := grpcurl.RequestParserAndFormatter(grpcurl.Format(*format), descSource, bytes.NewReader(nil), options)
 				if err != nil {
 					fail(err, "Failed to construct formatter for %q", *format)

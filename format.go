@@ -137,12 +137,14 @@ type Formatter func(proto.Message) (string, error)
 // include empty/default values (instead of just omitted them) if emitDefaults
 // is true. The given resolver is used to assist with encoding of
 // google.protobuf.Any messages.
-func NewJSONFormatter(emitDefaults, origName bool, resolver jsonpb.AnyResolver) Formatter {
-	marshaler := jsonpb.Marshaler{
+func NewJSONFormatter(emitDefaults bool, resolver jsonpb.AnyResolver) Formatter {
+	return newJSONFormatter(jsonpb.Marshaler{
 		EmitDefaults: emitDefaults,
 		AnyResolver:  resolver,
-		OrigName:     origName,
-	}
+	})
+}
+
+func newJSONFormatter(marshaler jsonpb.Marshaler) Formatter {
 	// Workaround for indentation issue in jsonpb with Any messages.
 	// Bug was originally fixed in https://github.com/golang/protobuf/pull/834
 	// but later re-introduced before the module was deprecated and frozen.
@@ -400,7 +402,9 @@ type FormatOptions struct {
 	// FormatText only flag.
 	IncludeTextSeparator bool
 
-	// OrigName specifies whether to use the original protobuf name for fields.
+	// OrigName, when true, uses the field names declared in the proto source
+	// instead of lowerCamelCase.
+	// FormatJSON only flag.
 	OrigName bool
 }
 
@@ -416,7 +420,11 @@ func RequestParserAndFormatter(format Format, descSource DescriptorSource, in io
 	case FormatJSON:
 		resolver := AnyResolverFromDescriptorSource(descSource)
 		unmarshaler := jsonpb.Unmarshaler{AnyResolver: resolver, AllowUnknownFields: opts.AllowUnknownFields}
-		return NewJSONRequestParserWithUnmarshaler(in, unmarshaler), NewJSONFormatter(opts.EmitJSONDefaultFields, opts.OrigName, anyResolverWithFallback{AnyResolver: resolver}), nil
+		return NewJSONRequestParserWithUnmarshaler(in, unmarshaler), newJSONFormatter(jsonpb.Marshaler{
+			EmitDefaults: opts.EmitJSONDefaultFields,
+			OrigName:     opts.OrigName,
+			AnyResolver:  anyResolverWithFallback{AnyResolver: resolver},
+		}), nil
 	case FormatText:
 		return NewTextRequestParser(in), NewTextFormatter(opts.IncludeTextSeparator), nil
 	default:

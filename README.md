@@ -166,6 +166,13 @@ To use a file as the request payload, redirect the file to `grpcurl`'s stdin:
 grpcurl -d @ grpc.server.com:443 my.custom.server.Service/Method < my.json
 ```
 
+JSON responses use lowerCamelCase field names by default. Pass `-keep-proto-names`
+to use the names declared in the proto source instead:
+
+```shell
+grpcurl -keep-proto-names grpc.server.com:443 my.custom.server.Service/Method
+```
+
 ### Listing Services
 To list all services exposed by a server, use the "list" verb. When using `.proto` source
 or protoset files instead of server reflection, this lists all services defined in the

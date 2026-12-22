@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -376,3 +377,24 @@ Response contents:
 >
 `
 )
+
+func TestFormatOrigName(t *testing.T) {
+	source, err := DescriptorSourceFromFileDescriptors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := &descriptorpb.FieldDescriptorProto{JsonName: proto.String("x")}
+	for origName, want := range map[bool]string{false: "jsonName", true: "json_name"} {
+		_, formatter, err := RequestParserAndFormatter(FormatJSON, source, bytes.NewReader(nil), FormatOptions{OrigName: origName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := formatter(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if expected := "{\n  \"" + want + "\": \"x\"\n}"; got != expected {
+			t.Errorf("OrigName=%v: want %q, got %q", origName, expected, got)
+		}
+	}
+}
