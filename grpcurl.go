@@ -711,11 +711,30 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 				writeResult(conn)
 				return
 			}
-			if s == connectivity.Shutdown {
-				return
+			if s == connectivity.TransientFailure {
+				gctx, cancel := context.WithTimeout(ctx, dialRetryWindow)
+				for s != connectivity.Ready && conn.WaitForStateChange(gctx, s) {
+					s = conn.GetState()
+				}
+				cancel()
+				if s == connectivity.Ready {
+					continue
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				// gRPC exposes the last connection error only through RPCs, which
+				// fail fast in this state. A custom dialer could capture it too,
+				// but would disable HTTP CONNECT proxy support.
+				pctx, pcancel := context.WithCancel(ctx)
+				_, err := conn.NewStream(pctx, &grpc.StreamDesc{}, "/grpcurl.Probe/Probe")
+				pcancel()
+				if err != nil {
+					writeResult(err)
+					return
+				}
 			}
-			if !conn.WaitForStateChange(ctx, s) {
-				// Context expired
+			if s == connectivity.Shutdown || !conn.WaitForStateChange(ctx, s) {
 				return
 			}
 		}
@@ -731,6 +750,11 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 		return nil, ctx.Err()
 	}
 }
+
+// dialRetryWindow is how long BlockingDial lets gRPC keep retrying after a
+// failed connection attempt before reporting the error. It allows for about one
+// retry with gRPC's default backoff.
+const dialRetryWindow = 1500 * time.Millisecond
 
 // errSignalingCreds is a wrapper around a TransportCredentials value, but
 // it will use the writeResult function to notify on error.
