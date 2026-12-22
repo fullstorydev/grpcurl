@@ -115,6 +115,20 @@ func TestBlockingDialTCPConnectionRefused(t *testing.T) {
 	}
 }
 
+func TestBlockingDialFailsFastWithWaitForReadyDefault(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	defer cancel()
+
+	cc, err := BlockingDial(ctx, "", unusedTCPPort(t), nil,
+		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
+	if cc != nil {
+		cc.Close()
+	}
+	if err == nil || ctx.Err() != nil {
+		t.Errorf("BlockingDial error = %v, want a dial error before the context expires", err)
+	}
+}
+
 type dialError struct{ temporary bool }
 
 func (e dialError) Error() string   { return "injected dial failure" }

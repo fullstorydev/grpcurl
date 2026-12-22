@@ -717,7 +717,8 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 					s = conn.GetState()
 				}
 				cancel()
-				if s == connectivity.Ready {
+				if s != connectivity.TransientFailure {
+					// The probe would block in any other state.
 					continue
 				}
 				if ctx.Err() != nil {
@@ -727,7 +728,8 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 				// fail fast in this state. A custom dialer could capture it too,
 				// but would disable HTTP CONNECT proxy support.
 				pctx, pcancel := context.WithCancel(ctx)
-				_, err := conn.NewStream(pctx, &grpc.StreamDesc{}, "/grpcurl.Probe/Probe")
+				_, err := conn.NewStream(pctx, &grpc.StreamDesc{}, "/grpcurl.Probe/Probe",
+					grpc.WaitForReady(false))
 				pcancel()
 				if err != nil {
 					writeResult(err)
