@@ -712,27 +712,23 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 				return
 			}
 			if s == connectivity.TransientFailure {
+				// Read the error before waiting: a later retry may be in
+				// progress by the end of the window, and asking then would
+				// block on it.
+				dialErr := lastDialError(ctx, conn)
 				gctx, cancel := context.WithTimeout(ctx, dialRetryWindow)
 				for s != connectivity.Ready && conn.WaitForStateChange(gctx, s) {
 					s = conn.GetState()
 				}
 				cancel()
-				if s != connectivity.TransientFailure {
-					// The probe would block in any other state.
+				if s == connectivity.Ready {
 					continue
 				}
 				if ctx.Err() != nil {
 					return
 				}
-				// gRPC exposes the last connection error only through RPCs, which
-				// fail fast in this state. A custom dialer could capture it too,
-				// but would disable HTTP CONNECT proxy support.
-				pctx, pcancel := context.WithCancel(ctx)
-				_, err := conn.NewStream(pctx, &grpc.StreamDesc{}, "/grpcurl.Probe/Probe",
-					grpc.WaitForReady(false))
-				pcancel()
-				if err != nil {
-					writeResult(err)
+				if dialErr != nil {
+					writeResult(dialErr)
 					return
 				}
 			}
@@ -757,6 +753,17 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 // failed connection attempt before reporting the error. It allows for about one
 // retry with gRPC's default backoff.
 const dialRetryWindow = 1500 * time.Millisecond
+
+// lastDialError returns the error that put conn into TransientFailure. gRPC
+// exposes it only through RPCs, which fail fast in that state. A custom dialer
+// could capture it too, but would disable HTTP CONNECT proxy support.
+func lastDialError(ctx context.Context, conn *grpc.ClientConn) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	_, err := conn.NewStream(ctx, &grpc.StreamDesc{}, "/grpcurl.Probe/Probe",
+		grpc.WaitForReady(false))
+	return err
+}
 
 // errSignalingCreds is a wrapper around a TransportCredentials value, but
 // it will use the writeResult function to notify on error.

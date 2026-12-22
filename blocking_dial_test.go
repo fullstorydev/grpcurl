@@ -129,6 +129,28 @@ func TestBlockingDialFailsFastWithWaitForReadyDefault(t *testing.T) {
 	}
 }
 
+func TestBlockingDialDoesNotWaitForSlowRetry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	defer cancel()
+
+	var attempts atomic.Int32
+	cc, err := BlockingDial(ctx, "", "passthrough:///slow-retry-test", nil,
+		fastDialBackoff(),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			if attempts.Add(1) > 1 {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return nil, dialError{}
+		}))
+	if cc != nil {
+		cc.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "injected dial failure") || ctx.Err() != nil {
+		t.Errorf("BlockingDial error = %v, want the first dial error before the context expires", err)
+	}
+}
+
 type dialError struct{ temporary bool }
 
 func (e dialError) Error() string   { return "injected dial failure" }
