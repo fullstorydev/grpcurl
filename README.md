@@ -146,10 +146,10 @@ grpcurl -d @ grpc.server.com:443 my.custom.server.Service/Method <<EOM
 EOM
 ```
 
-Sometimes it might be necessary to read the payload from a file. This worked for some users:
+To use a file as the request payload, redirect the file to `grpcurl`'s stdin:
 
 ```shell
-grpcurl -d "$(cat my.json)" grpc.server.com:443 my.custom.server.Service/Method
+grpcurl -d @ grpc.server.com:443 my.custom.server.Service/Method < my.json
 ```
 
 ### Listing Services
