@@ -868,7 +868,7 @@ func run() int {
 			} else {
 				grpcurl.PrintStatus(os.Stderr, h.Status, formatter)
 			}
-			return statusCodeOffset + int(h.Status.Code())
+			return statusCodeOffset + int(h.Status.Code())&0x7F
 		}
 	}
 	return 0
