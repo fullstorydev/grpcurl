@@ -780,7 +780,7 @@ func main() {
 		if err := writeProtoset(descSource, symbols...); err != nil {
 			fail(err, "Failed to write protoset to %s", *protosetOut)
 		}
-		if err := writeProtos(descSource, symbol); err != nil {
+		if err := writeProtos(descSource, symbols...); err != nil {
 			fail(err, "Failed to write protos to %s", *protoOut)
 		}
 
