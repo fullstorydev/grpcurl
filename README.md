@@ -160,6 +160,12 @@ grpcurl -H header1:value1 -H header2:value2 -d '{"id": 1234, "tags": ["foo","bar
 ```
 For more usage guide, check out the help docs via `grpcurl -help`
 
+To use a file as the request payload, redirect the file to `grpcurl`'s stdin:
+
+```shell
+grpcurl -d @ grpc.server.com:443 my.custom.server.Service/Method < my.json
+```
+
 ### Listing Services
 To list all services exposed by a server, use the "list" verb. When using `.proto` source
 or protoset files instead of server reflection, this lists all services defined in the
