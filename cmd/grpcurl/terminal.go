@@ -62,14 +62,11 @@ func isSafeRune(r rune) bool {
 }
 
 // escapeGRPCLogs sends gRPC's own logs through stderr. It otherwise behaves
-// like gRPC's default logger, which writes directly to os.Stderr.
+// like gRPC's default logger, which writes directly to os.Stderr, except that
+// GRPC_GO_LOG_FORMATTER=json is not honored: the public API cannot request it,
+// and that format leaves DEL and C1 control characters unescaped.
 func escapeGRPCLogs() {
 	if _, ok := stderr.(escapeWriter); !ok {
-		return
-	}
-	// The public API cannot request JSON logs, so leave the default logger,
-	// whose JSON encoding already escapes ASCII control characters.
-	if strings.EqualFold(os.Getenv("GRPC_GO_LOG_FORMATTER"), "json") {
 		return
 	}
 	infoW, warningW, errorW := io.Discard, io.Discard, io.Discard
