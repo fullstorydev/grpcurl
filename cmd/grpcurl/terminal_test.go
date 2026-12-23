@@ -5,17 +5,17 @@ import (
 	"testing"
 )
 
-func TestEscapeWriter(t *testing.T) {
+func TestSanitizingWriter(t *testing.T) {
 	testCases := map[string]string{
 		"héllo, 世界 🎉\n\tok\r\n\x1e": "héllo, 世界 🎉\n\tok\r\n\x1e",
-		"\x1b]52;c;aGk=\x07":        `\u001b]52;c;aGk=\u0007`,
-		"real\rfake":                `real\u000dfake`,
-		"\x00\x7f\u009b":            `\u0000\u007f\u009b`,
-		"bad\x9b\xc2":               `bad\x9b\xc2`,
+		"\x1b]52;c;aGk=\x07":        "\ufffd]52;c;aGk=\ufffd",
+		"real\rfake":                "real\ufffdfake",
+		"\x00\x7f\u009b":            "\ufffd\ufffd\ufffd",
+		"bad\x9b\xc2":               "bad\ufffd\ufffd",
 	}
 	for in, want := range testCases {
 		var buf bytes.Buffer
-		n, err := escapeWriter{&buf}.Write([]byte(in))
+		n, err := sanitizingWriter{&buf}.Write([]byte(in))
 		if err != nil || n != len(in) {
 			t.Errorf("Write(%q) = %d, %v; want %d, nil", in, n, err, len(in))
 		}

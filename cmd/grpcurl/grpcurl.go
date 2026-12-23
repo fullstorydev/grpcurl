@@ -324,7 +324,7 @@ func (e *exitError) Error() string {
 }
 
 func main() {
-	escapeGRPCLogs()
+	sanitizeGRPCLogs()
 	flags.Usage = usage
 	flags.Parse(os.Args[1:])
 	if *help {
