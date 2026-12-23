@@ -705,34 +705,32 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 	conn.Connect()
 
 	go func() {
+		// The first dial error starts the retry window, which shortens waitCtx.
+		var dialErr error
+		waitCtx := ctx
 		for {
 			s := conn.GetState()
-			if s == connectivity.Ready {
+			switch s {
+			case connectivity.Ready:
 				writeResult(conn)
 				return
-			}
-			if s == connectivity.TransientFailure {
-				// Read the error before waiting: a later retry may be in
-				// progress by the end of the window, and asking then would
-				// block on it.
-				dialErr := lastDialError(ctx, conn)
-				gctx, cancel := context.WithTimeout(ctx, dialRetryWindow)
-				for s != connectivity.Ready && conn.WaitForStateChange(gctx, s) {
-					s = conn.GetState()
-				}
-				cancel()
-				if s == connectivity.Ready {
-					continue
-				}
-				if ctx.Err() != nil {
-					return
-				}
+			case connectivity.Shutdown:
+				return
+			case connectivity.TransientFailure:
 				if dialErr != nil {
-					writeResult(dialErr)
-					return
+					break
+				}
+				if dialErr = lastDialError(ctx, conn); dialErr != nil {
+					var cancel context.CancelFunc
+					waitCtx, cancel = context.WithTimeout(ctx, dialRetryWindow)
+					defer cancel()
 				}
 			}
-			if s == connectivity.Shutdown || !conn.WaitForStateChange(ctx, s) {
+			if !conn.WaitForStateChange(waitCtx, s) {
+				// If ctx is still live, the retry window is what expired.
+				if ctx.Err() == nil {
+					writeResult(dialErr)
+				}
 				return
 			}
 		}
