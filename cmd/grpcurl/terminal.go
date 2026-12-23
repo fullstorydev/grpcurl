@@ -67,6 +67,11 @@ func escapeGRPCLogs() {
 	if _, ok := stderr.(escapeWriter); !ok {
 		return
 	}
+	// The public API cannot request JSON logs, so leave the default logger,
+	// whose JSON encoding already escapes ASCII control characters.
+	if strings.EqualFold(os.Getenv("GRPC_GO_LOG_FORMATTER"), "json") {
+		return
+	}
 	infoW, warningW, errorW := io.Discard, io.Discard, io.Discard
 	switch strings.ToLower(os.Getenv("GRPC_GO_LOG_SEVERITY_LEVEL")) {
 	case "", "error":
