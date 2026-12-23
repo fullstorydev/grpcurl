@@ -324,6 +324,7 @@ func (e *exitError) Error() string {
 }
 
 func main() {
+	escapeGRPCLogs()
 	flags.Usage = usage
 	flags.Parse(os.Args[1:])
 	if *help {
@@ -331,7 +332,7 @@ func main() {
 		return
 	}
 	if *printVersion {
-		fmt.Fprintf(os.Stderr, "%s %s\n", filepath.Base(os.Args[0]), version)
+		fmt.Fprintf(stderr, "%s %s\n", filepath.Base(os.Args[0]), version)
 		return
 	}
 
@@ -342,7 +343,7 @@ func main() {
 				panic(r)
 			}
 			if e.msg != "" {
-				fmt.Fprintln(os.Stderr, e.msg)
+				fmt.Fprintln(stderr, e.msg)
 			}
 			os.Exit(e.code)
 		}
@@ -670,10 +671,10 @@ func run() int {
 				fail(err, "Failed to list services")
 			}
 			if len(svcs) == 0 {
-				fmt.Println("(No services)")
+				fmt.Fprintln(stdout, "(No services)")
 			} else {
 				for _, svc := range svcs {
-					fmt.Printf("%s\n", svc)
+					fmt.Fprintf(stdout, "%s\n", svc)
 				}
 			}
 			if err := writeProtoset(descSource, svcs...); err != nil {
@@ -688,10 +689,10 @@ func run() int {
 				fail(err, "Failed to list methods for service %q", symbol)
 			}
 			if len(methods) == 0 {
-				fmt.Println("(No methods)") // probably unlikely
+				fmt.Fprintln(stdout, "(No methods)") // probably unlikely
 			} else {
 				for _, m := range methods {
-					fmt.Printf("%s\n", m)
+					fmt.Fprintf(stdout, "%s\n", m)
 				}
 			}
 			if err := writeProtoset(descSource, symbol); err != nil {
@@ -713,7 +714,7 @@ func run() int {
 				fail(err, "Failed to list services")
 			}
 			if len(svcs) == 0 {
-				fmt.Println("Server returned an empty list of exposed services")
+				fmt.Fprintln(stdout, "Server returned an empty list of exposed services")
 			}
 			symbols = svcs
 		}
@@ -781,8 +782,8 @@ func run() int {
 			if err != nil {
 				fail(err, "Failed to describe symbol %q", s)
 			}
-			fmt.Printf("%s is %s:\n", fqn, elementType)
-			fmt.Println(txt)
+			fmt.Fprintf(stdout, "%s is %s:\n", fqn, elementType)
+			fmt.Fprintln(stdout, txt)
 
 			if dsc, ok := dsc.(*desc.MessageDescriptor); ok && *msgTemplate {
 				// for messages, also show a template in JSON, to make it easier to
@@ -797,8 +798,8 @@ func run() int {
 				if err != nil {
 					fail(err, "Failed to print template for message %s", s)
 				}
-				fmt.Println("\nMessage template:")
-				fmt.Println(str)
+				fmt.Fprintln(stdout, "\nMessage template:")
+				fmt.Fprintln(stdout, str)
 			}
 		}
 		if err := writeProtoset(descSource, symbols...); err != nil {
@@ -835,7 +836,7 @@ func run() int {
 			fail(err, "Failed to construct request parser and formatter for %q", *format)
 		}
 		h := &grpcurl.DefaultEventHandler{
-			Out:            os.Stdout,
+			Out:            stdout,
 			Formatter:      formatter,
 			VerbosityLevel: verbosityLevel,
 		}
@@ -860,13 +861,13 @@ func run() int {
 			respSuffix = "s"
 		}
 		if verbosityLevel > 0 {
-			fmt.Printf("Sent %d request%s and received %d response%s\n", reqCount, reqSuffix, h.NumResponses, respSuffix)
+			fmt.Fprintf(stdout, "Sent %d request%s and received %d response%s\n", reqCount, reqSuffix, h.NumResponses, respSuffix)
 		}
 		if h.Status.Code() != codes.OK {
 			if *formatError {
-				printFormattedStatus(os.Stderr, h.Status, formatter)
+				printFormattedStatus(stderr, h.Status, formatter)
 			} else {
-				grpcurl.PrintStatus(os.Stderr, h.Status, formatter)
+				grpcurl.PrintStatus(stderr, h.Status, formatter)
 			}
 			return statusCodeOffset + int(h.Status.Code())&0x7F
 		}
@@ -879,14 +880,14 @@ func dumpTiming(td *timingData, lvl int) {
 	for x := 0; x < lvl; x++ {
 		ind.WriteString("  ")
 	}
-	fmt.Printf("%s%s: %s\n", ind.String(), td.Title, td.Value)
+	fmt.Fprintf(stdout, "%s%s: %s\n", ind.String(), td.Title, td.Value)
 	for _, sd := range td.Sub {
 		dumpTiming(sd, lvl+1)
 	}
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `Usage:
+	fmt.Fprintf(stderr, `Usage:
 	%s [flags] [address] [list|describe] [symbol]
 
 The 'address' is only optional when used with 'list' or 'describe' and a
@@ -937,7 +938,7 @@ func prettify(docString string) string {
 
 func warn(msg string, args ...interface{}) {
 	msg = fmt.Sprintf("Warning: %s\n", msg)
-	fmt.Fprintf(os.Stderr, msg, args...)
+	fmt.Fprintf(stderr, msg, args...)
 }
 
 func fail(err error, msg string, args ...interface{}) {
