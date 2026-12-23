@@ -16,18 +16,9 @@ import (
 // All output goes through these, so that text from a server (status messages,
 // symbol names, comments, headers, etc) cannot drive the user's terminal.
 var (
-	stdout = terminalSafe(os.Stdout)
-	stderr = terminalSafe(os.Stderr)
+	stdout io.Writer = escapeWriter{os.Stdout}
+	stderr io.Writer = escapeWriter{os.Stderr}
 )
-
-// terminalSafe wraps f to escape control characters if f is a terminal. Output
-// to pipes and files is left byte-for-byte intact.
-func terminalSafe(f *os.File) io.Writer {
-	if fi, err := f.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return f
-	}
-	return escapeWriter{f}
-}
 
 // escapeWriter expects each call to Write to contain only whole runes. A rune
 // split across calls is escaped as invalid UTF-8.
@@ -66,9 +57,6 @@ func isSafeRune(r rune) bool {
 // GRPC_GO_LOG_FORMATTER=json is not honored: the public API cannot request it,
 // and that format leaves DEL and C1 control characters unescaped.
 func escapeGRPCLogs() {
-	if _, ok := stderr.(escapeWriter); !ok {
-		return
-	}
 	infoW, warningW, errorW := io.Discard, io.Discard, io.Discard
 	switch strings.ToLower(os.Getenv("GRPC_GO_LOG_SEVERITY_LEVEL")) {
 	case "", "error":
