@@ -794,6 +794,9 @@ func run() int {
 				if err != nil {
 					fail(err, "Failed to construct formatter for %q", *format)
 				}
+				if grpcurl.Format(*format) == grpcurl.FormatJSON {
+					formatter = jsonSanitized(formatter)
+				}
 				str, err := formatter(tmpl)
 				if err != nil {
 					fail(err, "Failed to print template for message %s", s)
@@ -834,6 +837,9 @@ func run() int {
 		rf, formatter, err := grpcurl.RequestParserAndFormatter(grpcurl.Format(*format), descSource, in, options)
 		if err != nil {
 			fail(err, "Failed to construct request parser and formatter for %q", *format)
+		}
+		if grpcurl.Format(*format) == grpcurl.FormatJSON {
+			formatter = jsonSanitized(formatter)
 		}
 		h := &grpcurl.DefaultEventHandler{
 			Out:            stdout,

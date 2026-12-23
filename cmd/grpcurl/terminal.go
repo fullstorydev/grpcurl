@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -9,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/fullstorydev/grpcurl"
+	"github.com/golang/protobuf/proto" //lint:ignore SA1019 required by grpcurl.Formatter
 	"google.golang.org/grpc/grpclog"
 )
 
@@ -40,6 +43,31 @@ func (s sanitizingWriter) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// jsonSanitized wraps a JSON formatter to encode DEL and the C1 control
+// characters, which JSON allows to appear unescaped. They can only occur inside
+// strings, so the output decodes to the same values.
+func jsonSanitized(f grpcurl.Formatter) grpcurl.Formatter {
+	return func(m proto.Message) (string, error) {
+		out, err := f(m)
+		if err != nil || strings.IndexFunc(out, isRawJSONControl) < 0 {
+			return out, err
+		}
+		var buf strings.Builder
+		for _, r := range out {
+			if isRawJSONControl(r) {
+				fmt.Fprintf(&buf, `\u%04x`, r)
+			} else {
+				buf.WriteRune(r)
+			}
+		}
+		return buf.String(), nil
+	}
+}
+
+func isRawJSONControl(r rune) bool {
+	return r >= 0x7f && r <= 0x9f
 }
 
 func isSafeRune(r rune) bool {
