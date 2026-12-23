@@ -49,16 +49,12 @@ func TestBlockingDialUnix(t *testing.T) {
 }
 
 func TestBlockingDialUnixSocketMissing(t *testing.T) {
-	// TODO: https://github.com/fullstorydev/grpcurl/issues/581
-	// A missing socket should fail promptly with "no such file or directory".
-	// The socket is never created, but BlockingDial currently retries until
-	// the context expires and returns the generic timeout instead.
 	path := tempSocketPath(t)
 
 	t.Run("network= with unix:// address", func(t *testing.T) {
-		assertDialTimesOut(t, "", "unix://"+path)
+		assertDialFails(t, "", "unix://"+path, "no such file or directory")
 	})
 	t.Run("network=unix with bare path", func(t *testing.T) {
-		assertDialTimesOut(t, "unix", path)
+		assertDialFails(t, "unix", path, "no such file or directory")
 	})
 }

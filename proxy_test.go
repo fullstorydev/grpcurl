@@ -3,7 +3,6 @@ package grpcurl_test
 import (
 	"bufio"
 	"context"
-	"errors"
 	"io"
 	"net"
 	"os"
@@ -80,20 +79,18 @@ func TestProxySupport(t *testing.T) {
 		target        string
 		opts          []grpc.DialOption
 		wantProxy     bool
-		wantError     error
+		wantError     string
 		connectTarget string
 	}{
 		{name: "bare address", target: proxyTarget, wantProxy: true},
 		{name: "dns address", target: "dns:///" + proxyTarget, wantProxy: true},
 		{
-			// TODO: https://github.com/fullstorydev/grpcurl/issues/581
-			// The malformed resolved address should fail promptly with "missing
-			// port in address". The timeout is current behavior; bypassing the
-			// proxy is the desired behavior that this case also verifies.
+			// The resolved address is malformed, which only surfaces when
+			// the client dials it directly instead of using the proxy.
 			name:      "proxy disabled",
 			target:    "dns:///" + proxyTarget,
 			opts:      []grpc.DialOption{grpc.WithResolvers(directResolver), grpc.WithNoProxy()},
-			wantError: context.DeadlineExceeded,
+			wantError: "missing port in address",
 		},
 		{
 			name:          "local DNS resolution",
@@ -110,19 +107,15 @@ func TestProxySupport(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(connectTargets())
-			timeout := dialTimeout
-			if tc.wantError != nil {
-				timeout = time.Second
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
 			defer cancel()
 
 			cc, err := BlockingDial(ctx, "", tc.target, nil, tc.opts...)
 			if cc != nil {
 				defer cc.Close()
 			}
-			if tc.wantError != nil {
-				if !errors.Is(err, tc.wantError) {
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("BlockingDial(%q) error = %v, want %v", tc.target, err, tc.wantError)
 				}
 			} else if err != nil {

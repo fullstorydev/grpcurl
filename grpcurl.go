@@ -705,17 +705,33 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 	conn.Connect()
 
 	go func() {
+		// The first dial error starts the retry window, which shortens waitCtx.
+		var dialErr error
+		waitCtx := ctx
 		for {
 			s := conn.GetState()
-			if s == connectivity.Ready {
+			switch s {
+			case connectivity.Ready:
 				writeResult(conn)
 				return
-			}
-			if s == connectivity.Shutdown {
+			case connectivity.Shutdown:
 				return
+			case connectivity.TransientFailure:
+				if dialErr != nil {
+					break // the retry window is already running
+				}
+				if dialErr = lastDialError(ctx, conn); dialErr != nil {
+					var cancel context.CancelFunc
+					waitCtx, cancel = context.WithTimeout(ctx, dialRetryWindow)
+					defer cancel()
+				}
 			}
-			if !conn.WaitForStateChange(ctx, s) {
-				// Context expired
+			if !conn.WaitForStateChange(waitCtx, s) {
+				// If the outer ctx is still live, the retry window is what expired.
+				// The window only starts once dialErr is set, so it is non-nil here.
+				if ctx.Err() == nil {
+					writeResult(dialErr)
+				}
 				return
 			}
 		}
@@ -730,6 +746,22 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// dialRetryWindow is how long BlockingDial lets gRPC keep retrying after a
+// failed connection attempt before reporting the error. It allows for about one
+// retry with gRPC's default backoff.
+const dialRetryWindow = 1500 * time.Millisecond
+
+// lastDialError returns the error that put conn into TransientFailure. gRPC
+// exposes it only through RPCs, which fail fast in that state. A custom dialer
+// could capture it too, but would disable HTTP CONNECT proxy support.
+func lastDialError(ctx context.Context, conn *grpc.ClientConn) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	_, err := conn.NewStream(ctx, &grpc.StreamDesc{}, "/grpcurl.Probe/Probe",
+		grpc.WaitForReady(false))
+	return err
 }
 
 // errSignalingCreds is a wrapper around a TransportCredentials value, but

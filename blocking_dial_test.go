@@ -2,7 +2,6 @@ package grpcurl_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -19,10 +18,6 @@ import (
 
 // dialTimeout gives successful connections ample time to become ready.
 const dialTimeout = 10 * time.Second
-
-// Failed connections currently retry until their context expires. Keep these
-// deadlines short so testing that behavior does not slow down the suite.
-const dialFailureTimeout = 250 * time.Millisecond
 
 // startTCPServer starts a gRPC server on a loopback TCP port and returns its
 // host:port address. The server is stopped when the test finishes.
@@ -78,23 +73,23 @@ func assertDialSucceeds(t *testing.T, network, address string) {
 	simpleTest(t, cc)
 }
 
-// assertDialTimesOut records current behavior, not the desired behavior, for
-// failures before the transport handshake.
-// TODO: https://github.com/fullstorydev/grpcurl/issues/581
-// Replace the timeout assertion with a check for prompt failure that preserves
-// the underlying dial error once error reporting is fixed.
-func assertDialTimesOut(t *testing.T, network, address string) {
+// assertDialFails checks that the underlying dial error is reported well before
+// the context expires.
+func assertDialFails(t *testing.T, network, address, want string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), dialFailureTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
 	defer cancel()
 
 	cc, err := BlockingDial(ctx, network, address, nil)
 	if cc != nil {
 		cc.Close()
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("BlockingDial(%q, %q) error = %q, want it to wrap %v",
-			network, address, err, context.DeadlineExceeded)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("BlockingDial(%q, %q) error = %v, want it to contain %q",
+			network, address, err, want)
+	}
+	if ctx.Err() != nil {
+		t.Errorf("BlockingDial(%q, %q) waited for the context to expire", network, address)
 	}
 }
 
@@ -111,15 +106,48 @@ func TestBlockingDialTCP(t *testing.T) {
 }
 
 func TestBlockingDialTCPConnectionRefused(t *testing.T) {
-	// TODO: https://github.com/fullstorydev/grpcurl/issues/581
-	// A refused connection should fail promptly with the underlying
-	// "connection refused" error. For now, record the generic timeout.
 	addr := unusedTCPPort(t)
 
 	for _, network := range []string{"", "tcp"} {
 		t.Run(fmt.Sprintf("network=%q", network), func(t *testing.T) {
-			assertDialTimesOut(t, network, addr)
+			assertDialFails(t, network, addr, "dial tcp "+addr)
 		})
+	}
+}
+
+func TestBlockingDialFailsFastWithWaitForReadyDefault(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	defer cancel()
+
+	cc, err := BlockingDial(ctx, "", unusedTCPPort(t), nil,
+		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
+	if cc != nil {
+		cc.Close()
+	}
+	if err == nil || ctx.Err() != nil {
+		t.Errorf("BlockingDial error = %v, want a dial error before the context expires", err)
+	}
+}
+
+func TestBlockingDialDoesNotWaitForSlowRetry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	defer cancel()
+
+	var attempts atomic.Int32
+	cc, err := BlockingDial(ctx, "", "passthrough:///slow-retry-test", nil,
+		fastDialBackoff(),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			if attempts.Add(1) > 1 {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return nil, dialError{}
+		}))
+	if cc != nil {
+		cc.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "injected dial failure") || ctx.Err() != nil {
+		t.Errorf("BlockingDial error = %v, want the first dial error before the context expires", err)
 	}
 }
 
@@ -146,9 +174,6 @@ func TestBlockingDialRetries(t *testing.T) {
 		override  bool
 	}{
 		{name: "temporary", temporary: true},
-		// TODO: https://github.com/fullstorydev/grpcurl/issues/581
-		// Without a caller override, a permanent error should be returned on
-		// the first attempt. This case currently records retrying to success.
 		{name: "permanent"},
 		{name: "permanent with caller override", override: true},
 	} {
