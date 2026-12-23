@@ -152,6 +152,13 @@ grpcurl -d @ grpc.server.com:443 my.custom.server.Service/Method <<EOM
 }
 EOM
 ```
+
+Similarly, to use a file as the request payload:
+
+```shell
+grpcurl -d @ grpc.server.com:443 my.custom.server.Service/Method < my.json
+```
+
 ### Adding Headers/Metadata to Request
 Adding of headers / metadata to a rpc request is possible via the `-H name:value` command line option. Multiple headers can be added in a similar fashion.
 Example :
@@ -159,19 +166,6 @@ Example :
 grpcurl -H header1:value1 -H header2:value2 -d '{"id": 1234, "tags": ["foo","bar"]}' grpc.server.com:443 my.custom.server.Service/Method
 ```
 For more usage guide, check out the help docs via `grpcurl -help`
-
-To use a file as the request payload, redirect the file to `grpcurl`'s stdin:
-
-```shell
-grpcurl -d @ grpc.server.com:443 my.custom.server.Service/Method < my.json
-```
-
-JSON responses use lowerCamelCase field names by default. Pass `-keep-proto-names`
-to use the names declared in the proto source instead:
-
-```shell
-grpcurl -keep-proto-names grpc.server.com:443 my.custom.server.Service/Method
-```
 
 ### Listing Services
 To list all services exposed by a server, use the "list" verb. When using `.proto` source
