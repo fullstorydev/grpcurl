@@ -718,7 +718,7 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 				return
 			case connectivity.TransientFailure:
 				if dialErr != nil {
-					break
+					break // the retry window is already running
 				}
 				if dialErr = lastDialError(ctx, conn); dialErr != nil {
 					var cancel context.CancelFunc
@@ -727,7 +727,8 @@ func BlockingDial(ctx context.Context, network, address string, creds credential
 				}
 			}
 			if !conn.WaitForStateChange(waitCtx, s) {
-				// If ctx is still live, the retry window is what expired.
+				// If the outer ctx is still live, the retry window is what expired.
+				// The window only starts once dialErr is set, so it is non-nil here.
 				if ctx.Err() == nil {
 					writeResult(dialErr)
 				}
