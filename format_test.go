@@ -9,9 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	jsonpbtest "github.com/fullstorydev/grpcurl/internal/testing/jsonpb_test_proto"
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
 	"github.com/jhump/protoreflect/desc"
+	"github.com/jhump/protoreflect/desc/protoparse"
+	"github.com/jhump/protoreflect/dynamic"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -161,6 +164,82 @@ func TestRequestParser(t *testing.T) {
 		if rf.NumRequests() != numReqs {
 			t.Errorf("%s: factory reported wrong number of requests: expecting %d, got %d", name, numReqs, rf.NumRequests())
 		}
+	}
+}
+
+func TestJSONRequestParserNullValue(t *testing.T) {
+	parser := protoparse.Parser{Accessor: protoparse.FileContentsFromMap(map[string]string{
+		"test.proto": `syntax = "proto3";
+package test;
+import "google/protobuf/struct.proto";
+message TestMessage {
+  google.protobuf.NullValue null_value = 1;
+  Nested nested = 2;
+  repeated Nested repeated_nested = 3;
+  map<string, Nested> mapped_nested = 4;
+  oneof choice { google.protobuf.NullValue oneof_null = 5; string other = 6; }
+  message Nested { google.protobuf.NullValue null_value = 1; }
+}`,
+	})}
+	files, err := parser.ParseFiles("test.proto")
+	if err != nil {
+		t.Fatalf("failed to parse test proto: %v", err)
+	}
+	md := files[0].FindMessage("test.TestMessage")
+	if md == nil {
+		t.Fatal("test message descriptor not found")
+	}
+
+	// The protobuf JSON mapping represents google.protobuf.NullValue as null.
+	// It must be accepted for direct, oneof, nested, repeated and map fields.
+	for _, input := range []string{
+		`{"nullValue":null}`,
+		`{"oneofNull":null}`,
+		`{"nested":{"nullValue":null}}`,
+		`{"repeatedNested":[{"nullValue":null}]}`,
+		`{"mappedNested":{"k":{"nullValue":null}}}`,
+	} {
+		msg := dynamic.NewMessage(md)
+		if err := NewJSONRequestParser(strings.NewReader(input), nil).Next(msg); err != nil {
+			t.Errorf("Next(%s): %v", input, err)
+		}
+	}
+
+	msg := dynamic.NewMessage(md)
+	if err := NewJSONRequestParser(strings.NewReader(`{"oneofNull":null}`), nil).Next(msg); err != nil {
+		t.Fatalf("failed to parse a oneof NullValue: %v", err)
+	}
+	if !msg.HasFieldName("oneof_null") {
+		t.Error("oneof null was not interpreted as NULL_VALUE")
+	}
+	if got := msg.GetFieldByName("oneof_null"); got != int32(0) {
+		t.Errorf("oneof_null = %#v, want NULL_VALUE (0)", got)
+	}
+
+	// Values inside the well-known JSON types are arbitrary user data: their
+	// nulls must keep exactly the same meaning as jsonpb.UnmarshalString.
+	const input = `{
+		"val": {"nullValue": null},
+		"st": {"fields": {"item": {"null_value": null}}},
+		"lv": [{"nullValue": null}]
+	}`
+	var want, got jsonpbtest.KnownTypes
+	if err := jsonpb.UnmarshalString(input, &want); err != nil {
+		t.Fatal(err)
+	}
+	knownTypesDesc, err := desc.LoadMessageDescriptorForMessage(&want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	knownTypesMsg := dynamic.NewMessage(knownTypesDesc)
+	if err := NewJSONRequestParser(strings.NewReader(input), nil).Next(knownTypesMsg); err != nil {
+		t.Fatal(err)
+	}
+	if err := knownTypesMsg.ConvertTo(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(&got, &want) {
+		t.Errorf("parsed message = %v, want %v", &got, &want)
 	}
 }
 
