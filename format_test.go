@@ -178,6 +178,8 @@ message TestMessage {
   repeated Nested repeated_nested = 3;
   map<string, Nested> mapped_nested = 4;
   oneof choice { google.protobuf.NullValue oneof_null = 5; string other = 6; }
+  repeated google.protobuf.NullValue repeated_null = 7;
+  map<string, google.protobuf.NullValue> mapped_null = 8;
   message Nested { google.protobuf.NullValue null_value = 1; }
 }`,
 	})}
@@ -198,6 +200,10 @@ message TestMessage {
 		`{"nested":{"nullValue":null}}`,
 		`{"repeatedNested":[{"nullValue":null}]}`,
 		`{"mappedNested":{"k":{"nullValue":null}}}`,
+		`{"repeatedNull":[null,null]}`,
+		`{"mappedNull":{"k":null}}`,
+		`{"repeatedNull":null}`,
+		`{"mappedNull":null}`,
 	} {
 		msg := dynamic.NewMessage(md)
 		if err := NewJSONRequestParser(strings.NewReader(input), nil).Next(msg); err != nil {
@@ -214,6 +220,17 @@ message TestMessage {
 	}
 	if got := msg.GetFieldByName("oneof_null"); got != int32(0) {
 		t.Errorf("oneof_null = %#v, want NULL_VALUE (0)", got)
+	}
+
+	msg = dynamic.NewMessage(md)
+	if err := NewJSONRequestParser(strings.NewReader(`{"repeatedNull":[null,null],"mappedNull":{"k":null}}`), nil).Next(msg); err != nil {
+		t.Fatalf("failed to parse repeated/map NullValue fields: %v", err)
+	}
+	if got := msg.GetFieldByName("repeated_null"); !reflect.DeepEqual(got, []interface{}{int32(0), int32(0)}) {
+		t.Errorf("repeated_null = %#v, want two NULL_VALUE entries", got)
+	}
+	if got := msg.GetFieldByName("mapped_null"); !reflect.DeepEqual(got, map[interface{}]interface{}{"k": int32(0)}) {
+		t.Errorf("mapped_null = %#v, want one NULL_VALUE entry", got)
 	}
 
 	// Values inside the well-known JSON types are arbitrary user data: their

@@ -121,48 +121,7 @@ func normalizeNullValueMessage(raw json.RawMessage, md protoreflect.MessageDescr
 			if !ok {
 				continue
 			}
-			if fd.Enum() != nil && fd.Enum().FullName() == "google.protobuf.NullValue" &&
-				bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-				obj[name] = json.RawMessage(`"NULL_VALUE"`)
-				changed = true
-				continue
-			}
-			if fd.Message() == nil {
-				continue
-			}
-			var normalized json.RawMessage
-			var nestedChanged bool
-			switch {
-			case fd.IsList():
-				var items []json.RawMessage
-				if json.Unmarshal(value, &items) != nil {
-					continue
-				}
-				for j, item := range items {
-					if n, c := normalizeNullValueMessage(item, fd.Message()); c {
-						items[j], nestedChanged = n, true
-					}
-				}
-				if nestedChanged {
-					normalized, _ = json.Marshal(items)
-				}
-			case fd.IsMap():
-				var entries map[string]json.RawMessage
-				if json.Unmarshal(value, &entries) != nil {
-					continue
-				}
-				for key, item := range entries {
-					if n, c := normalizeNullValueMessage(item, fd.MapValue().Message()); c {
-						entries[key], nestedChanged = n, true
-					}
-				}
-				if nestedChanged {
-					normalized, _ = json.Marshal(entries)
-				}
-			default:
-				normalized, nestedChanged = normalizeNullValueMessage(value, fd.Message())
-			}
-			if nestedChanged {
+			if normalized, c := normalizeNullValueField(value, fd); c {
 				obj[name], changed = normalized, true
 			}
 		}
@@ -175,6 +134,71 @@ func normalizeNullValueMessage(raw json.RawMessage, md protoreflect.MessageDescr
 		return raw, false
 	}
 	return out, true
+}
+
+// normalizeNullValueField normalizes one field's JSON value by its descriptor:
+// singular fields, list elements and map values, including NullValue enums in
+// any of those positions. A null on a repeated/map field itself means "unset"
+// and is left alone, since jsonpb expects an array or an object there.
+func normalizeNullValueField(value json.RawMessage, fd protoreflect.FieldDescriptor) (json.RawMessage, bool) {
+	rewrite := func(v json.RawMessage, d protoreflect.FieldDescriptor) (json.RawMessage, bool) {
+		if d.Enum() != nil && d.Enum().FullName() == "google.protobuf.NullValue" &&
+			bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return json.RawMessage(`"NULL_VALUE"`), true
+		}
+		if d.Message() != nil {
+			return normalizeNullValueMessage(v, d.Message())
+		}
+		return v, false
+	}
+	switch {
+	case fd.IsList():
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return value, false
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(value, &items) != nil {
+			return value, false
+		}
+		changed := false
+		for i, item := range items {
+			if n, c := rewrite(item, fd); c {
+				items[i], changed = n, true
+			}
+		}
+		if !changed {
+			return value, false
+		}
+		out, err := json.Marshal(items)
+		if err != nil {
+			return value, false
+		}
+		return out, true
+	case fd.IsMap():
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return value, false
+		}
+		var entries map[string]json.RawMessage
+		if json.Unmarshal(value, &entries) != nil {
+			return value, false
+		}
+		changed := false
+		for key, item := range entries {
+			if n, c := rewrite(item, fd.MapValue()); c {
+				entries[key], changed = n, true
+			}
+		}
+		if !changed {
+			return value, false
+		}
+		out, err := json.Marshal(entries)
+		if err != nil {
+			return value, false
+		}
+		return out, true
+	default:
+		return rewrite(value, fd)
+	}
 }
 
 func (f *jsonRequestParser) NumRequests() int {
