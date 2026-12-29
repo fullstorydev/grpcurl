@@ -444,7 +444,7 @@ func run() int {
 		if len(args) == 0 {
 			fail(nil, "Too few arguments.")
 		}
-		symbol = args[0]
+		symbol = strings.TrimPrefix(args[0], ".")
 		args = args[1:]
 	} else {
 		if *data != "" {

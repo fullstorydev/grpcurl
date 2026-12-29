@@ -13,8 +13,8 @@ import (
 	grpcurl_testing "github.com/fullstorydev/grpcurl/internal/testing"
 )
 
-// Type names in descriptions have a leading dot, so they can be pasted back
-// into a list or describe command as is.
+// Type names in descriptions have a leading dot, so names in that form are
+// accepted by list, describe and invoke.
 func TestSymbolWithLeadingDot(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -31,6 +31,21 @@ func TestSymbolWithLeadingDot(t *testing.T) {
 		flags, *plaintext, *protosetOut, *protoOut = oldFlags, oldPlaintext, oldSet, oldDir
 	}()
 	*plaintext = true
+
+	t.Run("invoke", func(t *testing.T) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("invoke failed: %v", r)
+			}
+		}()
+		flags = flag.NewFlagSet("grpcurl", flag.ContinueOnError)
+		if err := flags.Parse([]string{lis.Addr().String(), ".testing.TestService/EmptyCall"}); err != nil {
+			t.Fatal(err)
+		}
+		if code := run(); code != 0 {
+			t.Fatalf("invoke exited with %d", code)
+		}
+	})
 
 	for _, verb := range []string{"list", "describe"} {
 		t.Run(verb, func(t *testing.T) {
