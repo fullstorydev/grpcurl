@@ -849,6 +849,16 @@ func run() int {
 			} else {
 				fail(err, "Error invoking method %q", symbol)
 			}
+		} else if *protosetOut != "" || *protoOut != "" {
+			// InvokeRPC resolved the service in either service/method or service.method
+			// form. Its file also contains the method and imports its dependencies.
+			service := symbol[:strings.LastIndexAny(symbol, "/.")]
+			if err := writeProtoset(descSource, service); err != nil {
+				fail(err, "Failed to write protoset to %s", *protosetOut)
+			}
+			if err := writeProtos(descSource, service); err != nil {
+				fail(err, "Failed to write protos to %s", *protoOut)
+			}
 		}
 		reqSuffix := ""
 		respSuffix := ""
