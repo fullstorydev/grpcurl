@@ -3,6 +3,7 @@ package grpcurl
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -81,9 +82,12 @@ type RequestSupplier func(proto.Message) error
 // the function returns io.EOF), then an empty request message is sent.
 //
 // If the requestData function and the given event handler coordinate or share any state, they should
-// be thread-safe. This is because the requestData function may be called from a different goroutine
-// than the one invoking event callbacks. (This only happens for bi-directional streaming RPCs, where
-// one goroutine sends request messages and another consumes the response messages).
+// be thread-safe. This is because the requestData function is called from a different goroutine than
+// the one invoking event callbacks.
+//
+// If the RPC ends while requestData is blocked (the context is done or, for bi-directional streaming
+// RPCs, the server has ended the call), InvokeRPC returns without waiting for it. So that one call to
+// requestData may still be running after InvokeRPC returns, and its result is discarded.
 func InvokeRPC(ctx context.Context, source DescriptorSource, ch grpcdynamic.Channel, methodName string,
 	headers []string, handler InvocationEventHandler, requestData RequestSupplier) error {
 
@@ -140,26 +144,56 @@ func InvokeRPC(ctx context.Context, source DescriptorSource, ch grpcdynamic.Chan
 	defer cancel()
 
 	if mtd.IsClientStreaming() && mtd.IsServerStreaming() {
-		return invokeBidi(ctx, stub, mtd, handler, requestData, req)
+		err = invokeBidi(ctx, stub, mtd, handler, requestData, req)
 	} else if mtd.IsClientStreaming() {
-		return invokeClientStream(ctx, stub, mtd, handler, requestData, req)
+		err = invokeClientStream(ctx, stub, mtd, handler, requestData, req)
 	} else if mtd.IsServerStreaming() {
-		return invokeServerStream(ctx, stub, mtd, handler, requestData, req)
+		err = invokeServerStream(ctx, stub, mtd, handler, requestData, req)
 	} else {
-		return invokeUnary(ctx, stub, mtd, handler, requestData, req)
+		err = invokeUnary(ctx, stub, mtd, handler, requestData, req)
+	}
+	if errors.Is(err, errRequestAbandoned) {
+		handler.OnReceiveTrailers(status.FromContextError(ctx.Err()), nil)
+		return nil
+	}
+	return err
+}
+
+// errRequestAbandoned is returned by nextRequest when it gives up on requestData.
+var errRequestAbandoned = errors.New("context done while waiting for request data")
+
+// nextRequest calls requestData but returns errRequestAbandoned if the context is done first, since the
+// function may be blocked indefinitely, like when reading from an interactive terminal. After that, req
+// must not be used because requestData could still modify it.
+func nextRequest(ctx context.Context, requestData RequestSupplier, req proto.Message) error {
+	done := make(chan error, 1)
+	go func() {
+		done <- requestData(req)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-done:
+		// both were ready, so there is a result to use after all
+		return err
+	default:
+		return errRequestAbandoned
 	}
 }
 
 func invokeUnary(ctx context.Context, stub grpcdynamic.Stub, md *desc.MethodDescriptor, handler InvocationEventHandler,
 	requestData RequestSupplier, req proto.Message) error {
 
-	err := requestData(req)
+	err := nextRequest(ctx, requestData, req)
 	if err != nil && err != io.EOF {
 		return fmt.Errorf("error getting request data: %w", err)
 	}
 	if err != io.EOF {
 		// verify there is no second message, which is a usage error
-		err := requestData(req)
+		err := nextRequest(ctx, requestData, req)
 		if err == nil {
 			return fmt.Errorf("method %q is a unary RPC, but request data contained more than 1 message", md.GetFullyQualifiedName())
 		} else if err != io.EOF {
@@ -199,7 +233,7 @@ func invokeClientStream(ctx context.Context, stub grpcdynamic.Stub, md *desc.Met
 	// Upload each request message in the stream
 	var resp proto.Message
 	for err == nil {
-		err = requestData(req)
+		err = nextRequest(ctx, requestData, req)
 		if err == io.EOF {
 			resp, err = str.CloseAndReceive()
 			break
@@ -247,13 +281,13 @@ func invokeClientStream(ctx context.Context, stub grpcdynamic.Stub, md *desc.Met
 func invokeServerStream(ctx context.Context, stub grpcdynamic.Stub, md *desc.MethodDescriptor, handler InvocationEventHandler,
 	requestData RequestSupplier, req proto.Message) error {
 
-	err := requestData(req)
+	err := nextRequest(ctx, requestData, req)
 	if err != nil && err != io.EOF {
 		return fmt.Errorf("error getting request data: %w", err)
 	}
 	if err != io.EOF {
 		// verify there is no second message, which is a usage error
-		err := requestData(req)
+		err := nextRequest(ctx, requestData, req)
 		if err == nil {
 			return fmt.Errorf("method %q is a server-streaming RPC, but request data contained more than 1 message", md.GetFullyQualifiedName())
 		} else if err != io.EOF {
@@ -300,16 +334,18 @@ func invokeServerStream(ctx context.Context, stub grpcdynamic.Stub, md *desc.Met
 func invokeBidi(ctx context.Context, stub grpcdynamic.Stub, md *desc.MethodDescriptor, handler InvocationEventHandler,
 	requestData RequestSupplier, req proto.Message) error {
 
+	var wg sync.WaitGroup
+	var sendErr atomic.Value
+
+	// Deferred before cancel so that it runs after it: canceling the context
+	// unblocks the goroutine below if it is still waiting for request data.
+	defer wg.Wait()
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	// invoke the RPC!
 	str, err := stub.InvokeRpcBidiStream(ctx, md)
-
-	var wg sync.WaitGroup
-	var sendErr atomic.Value
-
-	defer wg.Wait()
 
 	if err == nil {
 		wg.Add(1)
@@ -319,8 +355,12 @@ func invokeBidi(ctx context.Context, stub grpcdynamic.Stub, md *desc.MethodDescr
 			// Concurrently upload each request message in the stream
 			var err error
 			for err == nil {
-				err = requestData(req)
+				err = nextRequest(ctx, requestData, req)
 
+				if err == errRequestAbandoned {
+					// The RPC is over, and its outcome is reported below.
+					return
+				}
 				if err == io.EOF {
 					err = str.CloseSend()
 					break

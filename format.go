@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
@@ -39,7 +40,7 @@ type RequestParser interface {
 type jsonRequestParser struct {
 	dec          *json.Decoder
 	unmarshaler  jsonpb.Unmarshaler
-	requestCount int
+	requestCount atomic.Int64
 }
 
 // NewJSONRequestParser returns a RequestParser that reads data in JSON format
@@ -73,12 +74,12 @@ func (f *jsonRequestParser) Next(m proto.Message) error {
 	if err := f.dec.Decode(&msg); err != nil {
 		return err
 	}
-	f.requestCount++
+	f.requestCount.Add(1)
 	return f.unmarshaler.Unmarshal(bytes.NewReader(msg), m)
 }
 
 func (f *jsonRequestParser) NumRequests() int {
-	return f.requestCount
+	return int(f.requestCount.Load())
 }
 
 const (
@@ -88,7 +89,7 @@ const (
 type textRequestParser struct {
 	r            *bufio.Reader
 	err          error
-	requestCount int
+	requestCount atomic.Int64
 }
 
 // NewTextRequestParser returns a RequestParser that reads data in the protobuf
@@ -121,13 +122,13 @@ func (f *textRequestParser) Next(m proto.Message) error {
 		b = b[:len(b)-1]
 	}
 
-	f.requestCount++
+	f.requestCount.Add(1)
 
 	return proto.UnmarshalText(string(b), m)
 }
 
 func (f *textRequestParser) NumRequests() int {
-	return f.requestCount
+	return int(f.requestCount.Load())
 }
 
 // Formatter translates messages into string representations.
