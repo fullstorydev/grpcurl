@@ -9,12 +9,14 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
 	"github.com/jhump/protoreflect/desc"
+	"github.com/jhump/protoreflect/dynamic/grpcdynamic"
 	"github.com/jhump/protoreflect/grpcreflect"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -723,13 +725,108 @@ func doTestFullDuplexStream(t *testing.T, cc *grpc.ClientConn, source Descriptor
 	h.check(t, "testing.TestService.FullDuplexCall", codes.ResourceExhausted, 3, 6)
 }
 
+// TestRequestDataBlocked verifies that InvokeRPC returns when the RPC is over
+// even if the function that supplies request data is still blocked, as is the
+// case when it reads from an interactive terminal.
+func TestRequestDataBlocked(t *testing.T) {
+	testCases := []struct {
+		name      string
+		method    string
+		numReqs   int // number of messages supplied before blocking
+		failEarly codes.Code
+		expected  codes.Code
+	}{
+		{name: "unary", method: "UnaryCall", expected: codes.DeadlineExceeded},
+		{name: "unary after message", method: "UnaryCall", numReqs: 1, expected: codes.DeadlineExceeded},
+		{name: "server stream", method: "StreamingOutputCall", expected: codes.DeadlineExceeded},
+		{name: "server stream after message", method: "StreamingOutputCall", numReqs: 1, expected: codes.DeadlineExceeded},
+		{name: "client stream", method: "StreamingInputCall", expected: codes.DeadlineExceeded},
+		{name: "client stream after message", method: "StreamingInputCall", numReqs: 1, expected: codes.DeadlineExceeded},
+		{name: "bidi stream", method: "FullDuplexCall", expected: codes.DeadlineExceeded},
+		{name: "bidi stream after message", method: "FullDuplexCall", numReqs: 1, expected: codes.DeadlineExceeded},
+		{name: "bidi stream ended by server", method: "FullDuplexCall", failEarly: codes.PermissionDenied, expected: codes.PermissionDenied},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tc.failEarly == codes.OK {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+				defer cancel()
+			}
+			unblock := make(chan struct{})
+			defer close(unblock)
+			remaining := tc.numReqs
+			requestData := func(msg proto.Message) error {
+				if remaining > 0 {
+					remaining--
+					return jsonpb.UnmarshalString(`{"payload": {}}`, msg)
+				}
+				<-unblock
+				return io.EOF
+			}
+
+			ch := &closeSendRecorder{Channel: ccNoReflect}
+			h := &handler{}
+			result := make(chan error, 1)
+			go func() {
+				result <- InvokeRPC(ctx, sourceProtoset, ch, "testing.TestService/"+tc.method, makeHeaders(tc.failEarly), h, requestData)
+			}()
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatalf("unexpected error during RPC: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("InvokeRPC did not return after the RPC was over")
+			}
+
+			if h.respTrailersCount != 1 {
+				t.Errorf("expected grpcurl to invoke OnReceiveTrailers once; was %d", h.respTrailersCount)
+			}
+			if h.respStatus.Code() != tc.expected {
+				t.Errorf("wrong code: expecting %v, got %v", tc.expected, h.respStatus.Code())
+			}
+			// If the request stream were closed, the server could mistake a
+			// partial stream for a complete one.
+			if ch.closed.Load() {
+				t.Error("request stream was closed even though not all request data was sent")
+			}
+		})
+	}
+}
+
+// closeSendRecorder is a channel that records if a request stream was closed.
+type closeSendRecorder struct {
+	grpcdynamic.Channel
+	closed atomic.Bool
+}
+
+func (r *closeSendRecorder) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+	str, err := r.Channel.NewStream(ctx, desc, method, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return closeSendRecorderStream{ClientStream: str, closed: &r.closed}, nil
+}
+
+type closeSendRecorderStream struct {
+	grpc.ClientStream
+	closed *atomic.Bool
+}
+
+func (s closeSendRecorderStream) CloseSend() error {
+	s.closed.Store(true)
+	return s.ClientStream.CloseSend()
+}
+
 type handler struct {
 	method            *desc.MethodDescriptor
 	methodCount       int
 	reqHeaders        metadata.MD
 	reqHeadersCount   int
 	reqMessages       []string
-	reqMessagesCount  int
+	reqMessagesCount  atomic.Int32
 	respHeaders       metadata.MD
 	respHeadersCount  int
 	respMessages      []string
@@ -740,17 +837,18 @@ type handler struct {
 
 func (h *handler) getRequestData() ([]byte, error) {
 	// we don't use a mutex, though this method will be called from different goroutine
-	// than other methods for bidi calls, because this method does not share any state
-	// with the other methods.
-	h.reqMessagesCount++
-	if h.reqMessagesCount > len(h.reqMessages) {
+	// than other methods, because this method does not share any state with the other
+	// methods. The count is atomic because this may still be running when a bidi call
+	// returns early.
+	count := int(h.reqMessagesCount.Add(1))
+	if count > len(h.reqMessages) {
 		return nil, io.EOF
 	}
-	if h.reqMessagesCount > 1 {
+	if count > 1 {
 		// insert delay between messages in request stream
 		time.Sleep(time.Millisecond * 50)
 	}
-	return []byte(h.reqMessages[h.reqMessagesCount-1]), nil
+	return []byte(h.reqMessages[count-1]), nil
 }
 
 func (h *handler) OnResolveMethod(md *desc.MethodDescriptor) {
@@ -808,16 +906,17 @@ func (h *handler) check(t *testing.T, expectedMethod string, expectedCode codes.
 	if h.respStatus.Code() != expectedCode {
 		t.Errorf("wrong code: expecting %v, got %v", expectedCode, h.respStatus.Code())
 	}
+	reqMessagesCount := int(h.reqMessagesCount.Load())
 	if expectedRequestQueries < 0 {
 		// negative expectation means "negate and expect up to that number; could be fewer"
-		if h.reqMessagesCount > -expectedRequestQueries+1 {
+		if reqMessagesCount > -expectedRequestQueries+1 {
 			// the + 1 is because there will be an extra query that returns EOF
-			t.Errorf("wrong number of messages queried: expecting no more than %v, got %v", -expectedRequestQueries, h.reqMessagesCount-1)
+			t.Errorf("wrong number of messages queried: expecting no more than %v, got %v", -expectedRequestQueries, reqMessagesCount-1)
 		}
 	} else {
-		if h.reqMessagesCount != expectedRequestQueries+1 {
+		if reqMessagesCount != expectedRequestQueries+1 {
 			// the + 1 is because there will be an extra query that returns EOF
-			t.Errorf("wrong number of messages queried: expecting %v, got %v", expectedRequestQueries, h.reqMessagesCount-1)
+			t.Errorf("wrong number of messages queried: expecting %v, got %v", expectedRequestQueries, reqMessagesCount-1)
 		}
 	}
 	if len(h.respMessages) != expectedResponses {
