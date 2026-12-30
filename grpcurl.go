@@ -181,19 +181,24 @@ func ExpandHeaders(headers []string) ([]string, error) {
 		if header == "" {
 			continue
 		}
-		results := envVarRegex.FindAllString(header, -1)
-		if len(results) == 0 {
-			expandedHeaders[idx] = headers[idx]
-			continue
-		}
-		expandedHeader := header
-		for _, result := range results {
+		// Expand in a single pass over the header as written, so that a
+		// value which itself contains "${...}" is inserted literally
+		// instead of being expanded again when a later variable in the
+		// same header is processed.
+		var missing string
+		expandedHeader := envVarRegex.ReplaceAllStringFunc(header, func(result string) string {
 			envVarName := result[2 : len(result)-1] // strip leading `${` and trailing `}`
 			envVarValue, ok := os.LookupEnv(envVarName)
 			if !ok {
-				return nil, fmt.Errorf("header %q refers to missing environment variable %q", header, envVarName)
+				if missing == "" {
+					missing = envVarName
+				}
+				return result
 			}
-			expandedHeader = strings.Replace(expandedHeader, result, envVarValue, -1)
+			return envVarValue
+		})
+		if missing != "" {
+			return nil, fmt.Errorf("header %q refers to missing environment variable %q", header, missing)
 		}
 		expandedHeaders[idx] = expandedHeader
 	}

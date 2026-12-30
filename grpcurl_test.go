@@ -301,13 +301,16 @@ func TestGetAllFiles(t *testing.T) {
 
 func TestExpandHeaders(t *testing.T) {
 	inHeaders := []string{"key1: ${value}", "key2: bar", "key3: ${woo", "key4: woo}", "key5: ${TEST}",
-		"key6: ${TEST_VAR}", "${TEST}: ${TEST_VAR}", "key8: ${EMPTY}"}
+		"key6: ${TEST_VAR}", "${TEST}: ${TEST_VAR}", "key8: ${EMPTY}", "key9: ${NESTED} ${TEST_VAR}"}
 	os.Setenv("value", "value")
 	os.Setenv("TEST", "value5")
 	os.Setenv("TEST_VAR", "value6")
 	os.Setenv("EMPTY", "")
+	// A value containing "${...}" is inserted literally, not expanded again.
+	os.Setenv("NESTED", "${TEST_VAR}")
 	expectedHeaders := map[string]bool{"key1: value": true, "key2: bar": true, "key3: ${woo": true, "key4: woo}": true,
-		"key5: value5": true, "key6: value6": true, "value5: value6": true, "key8: ": true}
+		"key5: value5": true, "key6: value6": true, "value5: value6": true, "key8: ": true,
+		"key9: ${TEST_VAR} value6": true}
 
 	outHeaders, err := ExpandHeaders(inHeaders)
 	if err != nil {
