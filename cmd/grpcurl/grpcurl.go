@@ -676,11 +676,8 @@ func run() int {
 					fmt.Printf("%s\n", svc)
 				}
 			}
-			if err := writeProtoset(descSource, svcs...); err != nil {
-				fail(err, "Failed to write protoset to %s", *protosetOut)
-			}
-			if err := writeProtos(descSource, svcs...); err != nil {
-				fail(err, "Failed to write protos to %s", *protoOut)
+			if err := exportDescriptors(descSource, svcs...); err != nil {
+				fail(err, "Failed to export descriptors")
 			}
 		} else {
 			methods, err := grpcurl.ListMethods(descSource, symbol)
@@ -694,11 +691,8 @@ func run() int {
 					fmt.Printf("%s\n", m)
 				}
 			}
-			if err := writeProtoset(descSource, symbol); err != nil {
-				fail(err, "Failed to write protoset to %s", *protosetOut)
-			}
-			if err := writeProtos(descSource, symbol); err != nil {
-				fail(err, "Failed to write protos to %s", *protoOut)
+			if err := exportDescriptors(descSource, symbol); err != nil {
+				fail(err, "Failed to export descriptors")
 			}
 		}
 
@@ -717,9 +711,10 @@ func run() int {
 			}
 			symbols = svcs
 		}
-		for _, s := range symbols {
+		for i, s := range symbols {
 			if s[0] == '.' {
 				s = s[1:]
+				symbols[i] = s
 			}
 
 			dsc, err := descSource.FindSymbol(s)
@@ -801,11 +796,9 @@ func run() int {
 				fmt.Println(str)
 			}
 		}
-		if err := writeProtoset(descSource, symbols...); err != nil {
-			fail(err, "Failed to write protoset to %s", *protosetOut)
-		}
-		if err := writeProtos(descSource, symbols...); err != nil {
-			fail(err, "Failed to write protos to %s", *protoOut)
+
+		if err := exportDescriptors(descSource, symbols...); err != nil {
+			fail(err, "Failed to export descriptors")
 		}
 
 	} else {
@@ -838,6 +831,14 @@ func run() int {
 			Out:            os.Stdout,
 			Formatter:      formatter,
 			VerbosityLevel: verbosityLevel,
+		}
+
+		// Export the service, whose file also defines the method. A failure
+		// here must not prevent the RPC.
+		if i := strings.LastIndexAny(symbol, "/."); i >= 0 {
+			if err := exportDescriptors(descSource, symbol[:i]); err != nil {
+				warn("Failed to export descriptors: %v", err)
+			}
 		}
 
 		invokeTiming := rootTiming.Child("InvokeRPC")
@@ -954,23 +955,28 @@ func fail(err error, msg string, args ...interface{}) {
 	panic(&exitError{code: 2, msg: msg})
 }
 
-func writeProtoset(descSource grpcurl.DescriptorSource, symbols ...string) error {
-	if *protosetOut == "" {
-		return nil
+// exportDescriptors handles -protoset-out and -proto-out-dir.
+func exportDescriptors(descSource grpcurl.DescriptorSource, symbols ...string) error {
+	if *protosetOut != "" {
+		if err := writeProtoset(descSource, symbols...); err != nil {
+			return fmt.Errorf("failed to write protoset to %s: %w", *protosetOut, err)
+		}
 	}
+	if *protoOut != "" {
+		if err := grpcurl.WriteProtoFiles(*protoOut, descSource, symbols...); err != nil {
+			return fmt.Errorf("failed to write protos to %s: %w", *protoOut, err)
+		}
+	}
+	return nil
+}
+
+func writeProtoset(descSource grpcurl.DescriptorSource, symbols ...string) error {
 	f, err := os.Create(*protosetOut)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	return grpcurl.WriteProtoset(f, descSource, symbols...)
-}
-
-func writeProtos(descSource grpcurl.DescriptorSource, symbols ...string) error {
-	if *protoOut == "" {
-		return nil
-	}
-	return grpcurl.WriteProtoFiles(*protoOut, descSource, symbols...)
 }
 
 type optionalBoolFlag struct {
