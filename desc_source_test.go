@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/golang/protobuf/proto"
@@ -104,5 +105,21 @@ func TestWriteProtoFile_RejectsDeepPathTraversal(t *testing.T) {
 	escapePath := filepath.Join(dir, "foo", "..", "..", "..", "escape.proto")
 	if _, err := os.Stat(escapePath); err == nil {
 		t.Fatalf("file was created outside output directory at %q", escapePath)
+	}
+}
+
+func TestDescriptorSourceFromFileDescriptorSetImportCycle(t *testing.T) {
+	file := func(name, dep string) *descriptorpb.FileDescriptorProto {
+		return &descriptorpb.FileDescriptorProto{Name: &name, Dependency: []string{dep}}
+	}
+	testCases := map[string][]*descriptorpb.FileDescriptorProto{
+		"self":     {file("a.proto", "a.proto")},
+		"indirect": {file("a.proto", "b.proto"), file("b.proto", "a.proto")},
+	}
+	for name, files := range testCases {
+		_, err := DescriptorSourceFromFileDescriptorSet(&descriptorpb.FileDescriptorSet{File: files})
+		if err == nil || !strings.Contains(err.Error(), "cyclic import") {
+			t.Errorf("%s: got error %v; want cyclic import", name, err)
+		}
 	}
 }

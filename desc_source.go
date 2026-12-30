@@ -84,8 +84,9 @@ func DescriptorSourceFromFileDescriptorSet(files *descriptorpb.FileDescriptorSet
 		unresolved[fd.GetName()] = fd
 	}
 	resolved := map[string]*desc.FileDescriptor{}
+	visiting := map[string]bool{}
 	for _, fd := range files.File {
-		_, err := resolveFileDescriptor(unresolved, resolved, fd.GetName())
+		_, err := resolveFileDescriptor(unresolved, resolved, visiting, fd.GetName())
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +94,7 @@ func DescriptorSourceFromFileDescriptorSet(files *descriptorpb.FileDescriptorSet
 	return &fileSource{files: resolved}, nil
 }
 
-func resolveFileDescriptor(unresolved map[string]*descriptorpb.FileDescriptorProto, resolved map[string]*desc.FileDescriptor, filename string) (*desc.FileDescriptor, error) {
+func resolveFileDescriptor(unresolved map[string]*descriptorpb.FileDescriptorProto, resolved map[string]*desc.FileDescriptor, visiting map[string]bool, filename string) (*desc.FileDescriptor, error) {
 	if r, ok := resolved[filename]; ok {
 		return r, nil
 	}
@@ -101,9 +102,14 @@ func resolveFileDescriptor(unresolved map[string]*descriptorpb.FileDescriptorPro
 	if !ok {
 		return nil, fmt.Errorf("no descriptor found for %q", filename)
 	}
+	if visiting[filename] {
+		return nil, fmt.Errorf("cyclic import involving %q", filename)
+	}
+	visiting[filename] = true
+	defer delete(visiting, filename)
 	deps := make([]*desc.FileDescriptor, 0, len(fd.GetDependency()))
 	for _, dep := range fd.GetDependency() {
-		depFd, err := resolveFileDescriptor(unresolved, resolved, dep)
+		depFd, err := resolveFileDescriptor(unresolved, resolved, visiting, dep)
 		if err != nil {
 			return nil, err
 		}
