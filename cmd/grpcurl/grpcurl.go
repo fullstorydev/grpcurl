@@ -444,7 +444,7 @@ func run() int {
 		if len(args) == 0 {
 			fail(nil, "Too few arguments.")
 		}
-		symbol = args[0]
+		symbol = strings.TrimPrefix(args[0], ".")
 		args = args[1:]
 	} else {
 		if *data != "" {
@@ -454,7 +454,8 @@ func run() int {
 			warn("The -rpc-header argument is not used with 'list' or 'describe' verb.")
 		}
 		if len(args) > 0 {
-			symbol = args[0]
+			// descriptions show type names with a leading dot, so accept that form
+			symbol = strings.TrimPrefix(args[0], ".")
 			args = args[1:]
 		}
 	}
@@ -718,10 +719,6 @@ func run() int {
 			symbols = svcs
 		}
 		for _, s := range symbols {
-			if s[0] == '.' {
-				s = s[1:]
-			}
-
 			dsc, err := descSource.FindSymbol(s)
 			if err != nil {
 				fail(err, "Failed to resolve symbol %q", s)
