@@ -15,6 +15,7 @@ import (
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
 	"github.com/jhump/protoreflect/desc"
+	"github.com/jhump/protoreflect/desc/protoparse"
 	"github.com/jhump/protoreflect/grpcreflect"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -351,6 +352,27 @@ const expectKnownType = `{
   "lv": [{"google.protobuf.ListValue": "is an array of arbitrary JSON values"}],
   "val": {"google.protobuf.Value": "supports arbitrary JSON"}
 }`
+
+func TestMakeTemplateRepeatedEnum(t *testing.T) {
+	parser := protoparse.Parser{Accessor: protoparse.FileContentsFromMap(map[string]string{
+		"colors.proto": `syntax = "proto2";
+			enum Color { RED = 3; BLUE = 1; }
+			message Palette { repeated Color colors = 1; }`,
+	})}
+	files, err := parser.ParseFiles("colors.proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := MakeTemplate(files[0].FindMessage("Palette"))
+	jsm := jsonpb.Marshaler{EmitDefaults: true}
+	got, err := jsm.MarshalToString(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"colors":["RED"]}`; got != want {
+		t.Errorf("template = %s, want %s", got, want)
+	}
+}
 
 func TestMakeTemplateKnownTypes(t *testing.T) {
 	descriptor, err := desc.LoadMessageDescriptorForMessage((*jsonpbtest.KnownTypes)(nil))
