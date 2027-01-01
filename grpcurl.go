@@ -473,9 +473,12 @@ func makeTemplate(md *desc.MessageDescriptor, path []*desc.MessageDescriptor) pr
 
 			case descriptorpb.FieldDescriptorProto_TYPE_SFIXED32,
 				descriptorpb.FieldDescriptorProto_TYPE_SINT32,
-				descriptorpb.FieldDescriptorProto_TYPE_INT32,
-				descriptorpb.FieldDescriptorProto_TYPE_ENUM:
+				descriptorpb.FieldDescriptorProto_TYPE_INT32:
 				dm.AddRepeatedField(fd, int32(0))
+
+			case descriptorpb.FieldDescriptorProto_TYPE_ENUM:
+				// The first declared value is the default and need not be zero in proto2.
+				dm.AddRepeatedField(fd, fd.GetEnumType().GetValues()[0].GetNumber())
 
 			case descriptorpb.FieldDescriptorProto_TYPE_FIXED64,
 				descriptorpb.FieldDescriptorProto_TYPE_UINT64:
